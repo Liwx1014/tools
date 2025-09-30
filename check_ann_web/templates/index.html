@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Annotation Review - {{ user_id }}</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background-color: #f0f0f0; margin: 0; padding: 20px;}
+        .container { 
+            margin: auto; 
+            width: 90%; 
+            max-width: 960px; 
+            background-color: white; 
+            padding: 20px; 
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+            border-radius: 8px;
+        }
+        h1 { color: #333; }
+        .image-container {
+            min-height: 500px; /* 给图片区域一个最小高度，防止加载时页面跳动 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 20px;
+            position: relative;
+        }
+        #review-image { 
+            max-width: 100%; 
+            max-height: 70vh; /* 限制图片最大高度，防止图片过大 */
+            height: auto; 
+            border: 1px solid #ddd;
+            display: none; /* 初始隐藏，加载完再显示 */
+        }
+        #loading-spinner {
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #3498db;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            position: absolute;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .controls { display: flex; justify-content: center; gap: 20px; }
+        .btn {
+            padding: 15px 30px;
+            font-size: 16px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            color: white;
+            transition: background-color 0.3s;
+            width: 120px;
+        }
+        .btn:disabled { background-color: #ccc; cursor: not-allowed; }
+        .btn-prev { background-color: #f0ad4e; }
+        .btn-prev:hover:not(:disabled) { background-color: #eea236; }
+        .btn-confirm { background-color: #5cb85c; }
+        .btn-confirm:hover:not(:disabled) { background-color: #4cae4c; }
+        .btn-problem { background-color: #d9534f; }
+        .btn-problem:hover:not(:disabled) { background-color: #d43f3a; }
+        .status { margin-bottom: 15px; font-size: 1.2em; color: #555;}
+        #done-message { font-size: 1.5em; color: #28a745; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>标注审核 (审核员: {{ user_id }})</h1>
+        
+        <div class="status">剩余: <span id="remaining-count">{{ remaining }}</span> 张</div>
+        
+        <div class="image-container">
+            <div id="loading-spinner"></div>
+            {% if remaining > 0 %}
+                <img id="review-image" src="{{ url_for('get_image', user_id=user_id) }}" alt="Review Image">
+            {% else %}
+                <div id="done-message">🎉 恭喜！您已完成所有审核任务！</div>
+            {% endif %}
+        </div>
+        
+        <div class="controls">
+            <button id="btn-prev" class="btn btn-prev">上一张 (K)</button>
+            <button id="btn-confirm" class="btn btn-confirm">确认 (J)</button>
+            <button id="btn-problem" class="btn btn-problem">有问题 (F)</button>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const reviewImage = document.getElementById('review-image');
+            const remainingCountSpan = document.getElementById('remaining-count');
+            const loadingSpinner = document.getElementById('loading-spinner');
+            const doneMessage = document.getElementById('done-message');
+            const controlsDiv = document.querySelector('.controls');
+
+            const btnPrev = document.getElementById('btn-prev');
+            const btnConfirm = document.getElementById('btn-confirm');
+            const btnProblem = document.getElementById('btn-problem');
+            
+            // --- 修复点：在这里生成一个带占位符的URL模板 ---
+            const actionUrlTemplate = "{{ url_for('handle_action', user_id=user_id, action_type='__ACTION__') }}";
+
+            reviewImage.onload = () => {
+                loadingSpinner.style.display = 'none';
+                reviewImage.style.display = 'block';
+            };
+            if (!reviewImage.src.includes('http')) { // 检查src是否有效
+                loadingSpinner.style.display = 'none';
+                if (parseInt(remainingCountSpan.textContent, 10) === 0) {
+                     controlsDiv.style.display = 'none';
+                }
+            }
+            
+            async function handleAction(actionType) {
+                setButtonsDisabled(true);
+                reviewImage.style.display = 'none';
+                loadingSpinner.style.display = 'block';
+
+                // --- 修复点：使用占位符URL模板，并用JS变量替换占位符 ---
+                const finalUrl = actionUrlTemplate.replace('__ACTION__', actionType);
+
+                try {
+                    const response = await fetch(finalUrl, {
+                        method: 'POST'
+                    });
+                    
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    
+                    if (data.success) {
+                        remainingCountSpan.textContent = data.remaining;
+
+                        if (data.next_image_url) {
+                            reviewImage.src = `${data.next_image_url}?t=${new Date().getTime()}`;
+                        } else {
+                            reviewImage.style.display = 'none';
+                            loadingSpinner.style.display = 'none';
+                            controlsDiv.style.display = 'none';
+                            const msgContainer = document.querySelector('.image-container');
+                            if (!document.getElementById('done-message')) {
+                                const msg = document.createElement('div');
+                                msg.id = 'done-message';
+                                msg.textContent = '🎉 恭喜！您已完成所有审核任务！';
+                                msgContainer.appendChild(msg);
+                            } else {
+                                document.getElementById('done-message').style.display = 'block';
+                            }
+                        }
+                    } else {
+                        alert(data.message);
+                        reviewImage.style.display = 'block';
+                        loadingSpinner.style.display = 'none';
+                    }
+                } catch (error) {
+                    console.error('Fetch error:', error);
+                    alert('与服务器通信失败，请刷新页面重试。');
+                    reviewImage.style.display = 'block';
+                    loadingSpinner.style.display = 'none';
+                } finally {
+                    setButtonsDisabled(false);
+                }
+            }
+
+            function setButtonsDisabled(disabled) {
+                btnPrev.disabled = disabled;
+                btnConfirm.disabled = disabled;
+                btnProblem.disabled = disabled;
+            }
+
+            btnPrev.addEventListener('click', () => handleAction('previous'));
+            btnConfirm.addEventListener('click', () => handleAction('confirm'));
+            btnProblem.addEventListener('click', () => handleAction('problem'));
+
+            document.addEventListener('keydown', function(event) {
+                if (btnConfirm.disabled) return; 
+                if (event.key === 'j' || event.key === 'J') {
+                    btnConfirm.click();
+                } else if (event.key === 'f' || event.key === 'F') {
+                    btnProblem.click();
+                } else if (event.key === 'k' || event.key === 'K') {
+                    btnPrev.click();
+                }
+            });
+        });
+    </script>
+</body>
+</html>
